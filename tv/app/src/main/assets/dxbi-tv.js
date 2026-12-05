@@ -475,6 +475,15 @@
   // underneath, silent, so its watch progress (Continue Watching, watched marks) keeps working.
   // ---------------------------------------------------------------------------
   let handoff = null; // { hash, video id } of the stream the native player has
+  // Leaving a player screen: back to the page before it. History can hold an older player screen
+  // under the one being left (Up Next found the next episode's stream through its detail page, whose
+  // place the next player then took, over the last one's): that one isn't played again, the page goes
+  // on back past it (onRoute). It played the previous episode again on leaving the next one
+  let leaving = 0;
+  function leavePlayer() {
+    leaving = Date.now();
+    history.back();
+  }
 
   // Stremio's in-page video never plays while the native player has the stream
   const realPlay = HTMLMediaElement.prototype.play;
@@ -668,7 +677,7 @@
       handoff = null;
       if (dx && dx.openTrailer) dx.openTrailer({ id: stream.ytId, start: 0, title: meta.name || "Trailer", logo: meta.logo, onFail: youtube });
       else youtube();
-      history.back();
+      leavePlayer();
       return;
     }
     silenceWebPlayer();
@@ -689,7 +698,7 @@
     }
     if (!url && stream.infoHash && !bridge.torrentUrl) {
       handoff = null;
-      if (location.hash === hash) history.back();
+      if (location.hash === hash) leavePlayer();
       toast(server
         ? `Couldn't reach your streaming server (${server.replace(/^https?:\/\/|\/$/g, "")}). Check that dx.bi is running there, and that this iPhone is on the same network (or the same VPN, like Tailscale).`
         : "This is a torrent, and it needs a streaming server: set one in Settings, or pick a debrid stream.", 9000);
@@ -707,7 +716,7 @@
           if (choice === 1) native.saveSetting(PLUGIN.replace(/\.plugin\.js$/, ""), "tvTorrents", "true");
         } else {
           handoff = null;
-          if (location.hash === hash) history.back();
+          if (location.hash === hash) leavePlayer();
           if (choice === null) toast("This is a torrent, and it needs a streaming server. Pick a debrid stream, set a streaming server in Profile → Playback, or turn on dx.bi settings → Player → Play torrents on this phone.", 9000);
           return;
         }
@@ -721,7 +730,7 @@
         if (choice === 1 && location.hash === hash) onTv = true;
         else {
           handoff = null;
-          if (location.hash === hash) history.back();
+          if (location.hash === hash) leavePlayer();
           if (choice === 0) findServer(() => { playHereOnce = hash; location.hash = hash; });
           return;
         }
@@ -733,7 +742,7 @@
       torrent = !!url;
       if (!url) {
         handoff = null;
-        history.back();
+        leavePlayer();
         toast("Couldn't start the torrent. Try another stream.", 5000);
         return;
       }
@@ -746,7 +755,7 @@
       if (inside) location.replace(`#/${inside[1]}`);
       else {
         native.openExternal(stream.externalUrl);
-        history.back();
+        leavePlayer();
       }
       return;
     }
@@ -960,7 +969,7 @@
       const link = next && await nextLinkFor(await playerState());
       note(`player closed at ${Math.round(timeMs / 1000)}/${Math.round(durationMs / 1000)} s${ended ? ", ended" : ""}${next ? ", next" : ""}${error ? `, error: ${error}` : ""}`);
       if (link) location.replace(link);
-      else history.back();
+      else leavePlayer();
       // The phone apps: its series page picks the next episode (or the one it closed on), once the
       // page has left the player (a page it goes back to may load the old one first)
       if (phone && window.__dxbiEngine.afterPlaying && !(link && /^#\/player\//.test(link))) {
@@ -1154,7 +1163,11 @@
 
   function onRoute() {
     ensureSettingsEntry();
-    if (/^#\/player\//.test(location.hash)) startHandoff();
+    if (/^#\/player\//.test(location.hash)) {
+      // an older player screen, come back to while leaving one: on back past it (see leavePlayer)
+      if (leaving && Date.now() - leaving < 4000) { leavePlayer(); return; }
+      startHandoff();
+    } else leaving = 0;
     if (/^#\/search\?search=./.test(location.hash) && document.activeElement && document.activeElement.tagName !== "INPUT") resultsFirst();
   }
 
