@@ -62,6 +62,15 @@ struct PlayerScreen: View {
         .background(RemoteGlide(enabled: { glideOn }, moved: glide, ended: { lastGlide = Date() }))
         // the TV to the video's HDR and frame rate (Match Content), once mpv knows them
         .task { await DisplayMatch.follow(playback.mpv) }
+        // Left for the Apple TV's Home screen (the TV button): the video pauses, as Apple's players
+        // do, and Stremio hears where it got to (the iPhone app's background sound kept it playing
+        // on unseen). Back in dx.bi, it waits paused with the controls up
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            guard !playback.paused else { return }
+            playback.mpv.pause()
+            stremio.progress(position: playback.position, duration: playback.duration, paused: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in poke() }
     }
 
     // MARK: - The remote, with the controls away
