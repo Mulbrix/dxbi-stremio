@@ -36,7 +36,7 @@ struct HomeView: View {
                 }
                 if !stremio.continueWatching.isEmpty {
                     Shelf(title: "Continue Watching") {
-                        ForEach(stremio.continueWatching) { item in ContinueTile(item: item) }
+                        ForEach(Array(stremio.continueWatching.enumerated()), id: \.offset) { _, item in ContinueTile(item: item) }
                     }
                 }
                 ForEach(Array(stremio.myList.enumerated()), id: \.offset) { _, row in
@@ -45,7 +45,7 @@ struct HomeView: View {
                 if let forYou = stremio.forYou { titleRow(forYou.name, forYou.items) }
                 if !stremio.airing.isEmpty {
                     Shelf(title: "New Episodes This Week") {
-                        ForEach(stremio.airing) { item in
+                        ForEach(Array(stremio.airing.enumerated()), id: \.offset) { _, item in
                             NavigationLink(value: Route.title(TitleRef(type: "series", id: item.id, name: item.name))) {
                                 AiringCard(item: item, width: TV.wide)
                             }
@@ -53,7 +53,9 @@ struct HomeView: View {
                         }
                     }
                 }
-                ForEach(Array(stremio.rows.enumerated()), id: \.element.id) { i, row in
+                // (rows, episodes and the rest by place: an addon can list one twice, and SwiftUI's lazy
+                // stacks stop the app on an id that comes twice)
+                ForEach(Array(stremio.rows.enumerated()), id: \.offset) { i, row in
                     if row.state == .ready && !row.items.isEmpty {
                         // Netflix's Top 10: the first row is numbered
                         titleRow(row.heading, row.items, rank: i == 0, see: row.discover.map { .browse(link: $0, name: row.heading) })

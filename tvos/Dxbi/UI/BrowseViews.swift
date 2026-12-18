@@ -109,7 +109,7 @@ struct SearchView: View {
             }
         } else {
             LazyVStack(alignment: .leading, spacing: 56) {
-                ForEach(rows) { row in
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     Shelf(title: row.heading, see: row.discover.map { .browse(link: $0, name: row.heading) }) {
                         ForEach(row.items.unique) { title in PosterButton(title: title) }
                     }

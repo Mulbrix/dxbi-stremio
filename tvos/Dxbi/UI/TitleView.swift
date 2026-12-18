@@ -283,7 +283,7 @@ struct TitleView: View {
                 }
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: TV.rowSpacing) {
-                        ForEach(shown) { v in episodeButton(v, d: d) }
+                        ForEach(Array(shown.enumerated()), id: \.offset) { _, v in episodeButton(v, d: d) }
                     }
                     .padding(.horizontal, TV.gutter)
                     .padding(.vertical, 24)
