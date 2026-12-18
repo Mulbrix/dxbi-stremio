@@ -97,6 +97,7 @@ struct AccountView: View {
                 NavigationLink { DxbiSettingsView() } label: { Label("dx.bi Settings", systemImage: "slider.horizontal.3") }
                 NavigationLink { PlaybackSettingsView() } label: { Label("Playback", systemImage: "play.rectangle.fill") }
                 NavigationLink { ReportView() } label: { Label("Report a Problem", systemImage: "exclamationmark.bubble.fill") }
+                NavigationLink { PlaybackLogView() } label: { Label("Playback Log", systemImage: "list.bullet.rectangle") }
             }
             Section {
                 if stremio.account?.signedIn == true {
@@ -445,5 +446,27 @@ struct ReportView: View {
         .frame(maxWidth: 1400)
         .frame(maxWidth: .infinity)
         .navigationTitle("Report a Problem")
+    }
+}
+
+/** What happened as videos were started and closed (PlaybackLog), newest first: for when one doesn't start */
+struct PlaybackLogView: View {
+    var body: some View {
+        let lines = PlaybackLog.shared.lines
+        List {
+            if lines.isEmpty {
+                Text("Nothing yet: play something, and what happens shows here.").foregroundStyle(.secondary).focusable()
+            }
+            ForEach(lines) { line in
+                HStack(alignment: .top, spacing: 24) {
+                    Text(line.at, format: .dateTime.hour().minute().second()).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                    Text(line.text).font(.callout)
+                }
+                .focusable()
+            }
+        }
+        .frame(maxWidth: 1400)
+        .frame(maxWidth: .infinity)
+        .navigationTitle("Playback Log")
     }
 }

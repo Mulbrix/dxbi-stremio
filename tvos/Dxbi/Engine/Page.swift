@@ -150,6 +150,8 @@ final class Page: NSObject {
             deviceInfo: () => \(Json.quote(Json.encode(device))),
             utcOffset: () => ios.utcOffset,
             isPhone: () => true,
+            // (dxbi-tv.js's notes: shown in Profile → Playback Log)
+            log: (t, text) => post({ op: "log", text: String(text) }),
             version: () => \(Json.quote(version)),
             // (no torrentUrl: an Apple TV can't download torrents itself; a streaming server plays them)
           };
@@ -310,7 +312,9 @@ final class Page: NSObject {
         guard main, host == "web.stremio.com", let body = message as? JSON else { return }
         switch body.string("op") {
         case "engine": engineMessage(body.string("json"))
-        case "play": onPlay?(body.string("json"))
+        case "play":
+            PlaybackLog.add("the page handed a stream to the player")
+            onPlay?(body.string("json"))
         case "control": if let c = Json.decode(body.string("json")) as? JSON { onControl?(c) }
         case "saveSetting": saveSetting(plugin: body.string("plugin"), key: body.string("key"), valueJson: body.string("value"))
         case "openExternal":
@@ -319,6 +323,7 @@ final class Page: NSObject {
                 onToast?("Open \(host)\(url.path) on your phone or computer")
             }
         case "toast": onToast?(body.string("text"))
+        case "log": PlaybackLog.add(body.string("text"))
         case "serverUp":
             let id = body.int("id")
             Task { @MainActor in

@@ -358,6 +358,9 @@
     // Playing: Stremio's own player route, which dxbi-tv.js hands to the native player
     play({ link }) {
       if (!/^#\/player\//.test(link || "")) throw new Error("not a player link");
+      // already there (a hand-off that never reached the player left the page on it): started again,
+      // as the same address again changes nothing
+      if (location.hash === link && window.__dxbiTv && window.__dxbiTv.replay && window.__dxbiTv.replay()) return;
       location.hash = link;
     },
     // dx.bi's own features (window.__dxbi)

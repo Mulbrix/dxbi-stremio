@@ -480,6 +480,9 @@
   // place the next player then took, over the last one's): that one isn't played again, the page goes
   // on back past it (onRoute). It played the previous episode again on leaving the next one
   let leaving = 0;
+  // the player screens left for the next episode (Up Next): only these are gone back past, never the
+  // one just asked for
+  const movedOn = new Set();
   function leavePlayer() {
     leaving = Date.now();
     history.back();
@@ -510,6 +513,8 @@
       const dx = window.__dxbi;
       if (dx && typeof dx.note === "function") dx.note(`[TV] ${text}`);
       else console.info("[dx.bi TV]", text);
+      // (the Apple TV app shows them in Profile → Playback Log)
+      if (window.DxbiTV && typeof window.DxbiTV.log === "function") window.DxbiTV.log(TOKEN, text);
     } catch (_) { /* never in the way */ }
   }
 
@@ -666,7 +671,11 @@
       }
       await new Promise((r) => setTimeout(r, 250));
     }
-    if (location.hash !== hash || !state || !state.selected) { handoff = null; return; }
+    if (location.hash !== hash || !state || !state.selected) {
+      note(location.hash !== hash ? "the page left the player screen before the stream was known" : "the player screen never got its stream");
+      handoff = null;
+      return;
+    }
     const stream = state.selected.stream || {};
     // Trailers are YouTube videos, which Stremio plays through a streaming server (none on a TV).
     // dx.bi's trailer player shows them; only one whose owner forbids embedding goes to the YouTube app
@@ -959,6 +968,7 @@
       const finished = ended || (durationMs > 0 && timeMs >= durationMs * 0.9) || (handoff.creditsAt > 0 && timeMs >= handoff.creditsAt * 1000);
       const phone = !!window.__dxbiEngine;
       const videoId = handoff.videoId;
+      const handoffHash = location.hash;
       if (phone && finished) {
         // Stremio moves Continue Watching on to the next episode as the player closes, when it's
         // past 90%: closed in the credits before that, it's told it got there
@@ -968,15 +978,17 @@
       handoff = null;
       const link = next && await nextLinkFor(await playerState());
       note(`player closed at ${Math.round(timeMs / 1000)}/${Math.round(durationMs / 1000)} s${ended ? ", ended" : ""}${next ? ", next" : ""}${error ? `, error: ${error}` : ""}`);
-      if (link) location.replace(link);
-      else leavePlayer();
+      if (link) {
+        movedOn.add(handoffHash);
+        location.replace(link);
+      } else leavePlayer();
       // The phone apps: its series page picks the next episode (or the one it closed on), once the
       // page has left the player (a page it goes back to may load the old one first)
       if (phone && window.__dxbiEngine.afterPlaying && !(link && /^#\/player\//.test(link))) {
         setTimeout(() => window.__dxbiEngine.afterPlaying(videoId, finished), 1200);
       }
     } else {
-      if (error) note(`player closed (page had moved on), error: ${error}`);
+      note(`player closed, but the page had already left its player screen${error ? `; error: ${error}` : ""}`);
       handoff = null;
     }
     // A stream dx.bi picked by itself: on to the next best before asking the viewer to choose
@@ -1161,11 +1173,26 @@
     }, 100);
   }
 
+  // The app asks to play what the page is already on (a hand-off that never reached the player left it
+  // there): setting the same address again changes nothing, so the hand-off starts again here
+  tv.replay = () => {
+    if (!/^#\/player\//.test(location.hash)) return false;
+    note("asked again for the player screen it's on: starting it again");
+    handoff = null;
+    startHandoff();
+    return true;
+  };
+
   function onRoute() {
     ensureSettingsEntry();
     if (/^#\/player\//.test(location.hash)) {
-      // an older player screen, come back to while leaving one: on back past it (see leavePlayer)
-      if (leaving && Date.now() - leaving < 4000) { leavePlayer(); return; }
+      // an older player screen, left for the next episode and come back to while leaving one: on back
+      // past it (see leavePlayer)
+      if (leaving && Date.now() - leaving < 4000 && movedOn.has(location.hash)) {
+        note("went back past an earlier episode's player screen");
+        leavePlayer();
+        return;
+      }
       startHandoff();
     } else leaving = 0;
     if (/^#\/search\?search=./.test(location.hash) && document.activeElement && document.activeElement.tagName !== "INPUT") resultsFirst();

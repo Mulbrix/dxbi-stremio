@@ -24,6 +24,7 @@ final class PlayerHost: UIHostingController<AnyView> {
         host.modalPresentationStyle = .fullScreen
         host.view.backgroundColor = .black
         shown = host
+        PlaybackLog.add("player opening: \(playback.title)\(playback.subtitle.isEmpty ? "" : " · \(playback.subtitle)")")
         present(host, tries: 0)
     }
 
@@ -40,6 +41,7 @@ final class PlayerHost: UIHostingController<AnyView> {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { present(host, tries: tries + 1) }
             return
         }
+        PlaybackLog.add(tries > 0 ? "player shown (after waiting \(tries) times for the screen)" : "player shown")
         top.present(host, animated: true)
     }
 
@@ -48,6 +50,7 @@ final class PlayerHost: UIHostingController<AnyView> {
     private static func giveUp(_ host: PlayerHost) {
         guard shown === host else { return }
         shown = nil
+        PlaybackLog.add("player couldn't be shown: the screen stayed busy")
         host.playback?.finish(ended: false)
         host.stremio?.show("The player couldn't open: try again")
     }
@@ -57,6 +60,7 @@ final class PlayerHost: UIHostingController<AnyView> {
     static func hide(next: Bool = false) {
         guard let host = shown else { return }
         shown = nil
+        PlaybackLog.add(next ? "player closed for the next episode" : "player closed")
         DisplayMatch.reset(keep: next)
         host.dismiss(animated: true) {
             // the remote's focus back on the app's screens (left nowhere, Menu would leave the app)
@@ -69,6 +73,7 @@ final class PlayerHost: UIHostingController<AnyView> {
         super.viewDidDisappear(animated)
         if Self.shown === self {
             Self.shown = nil
+            PlaybackLog.add("player taken away by tvOS")
             DisplayMatch.reset(keep: false)
             playback?.finish(ended: false)
         }
