@@ -58,6 +58,7 @@ final class Stremio {
     private static let parked = "#/dxbi"
 
     init() {
+        Kept.moveOut()
         guest = cache.bool(forKey: "guest")
         otherApp = cache.string(forKey: "otherApp")
         // the last of each, from the launch before
@@ -68,7 +69,7 @@ final class Stremio {
         myList = (savedList("x.myList") ?? []).map(ListRow.init)
         forYou = savedList("x.forYou")?.first.map(ListRow.init).flatMap { $0.items.isEmpty ? nil : $0 }
         airing = (savedList("x.airing") ?? []).map(Airing.init)
-        layout = HomeLayout(cache.string(forKey: "x.layout").flatMap { Json.decode($0) as? JSON })
+        layout = HomeLayout(Kept.get("x.layout").flatMap { Json.decode($0) as? JSON })
         rows = layout.arrange(Row.list(board))
 
         page.onState = { [weak self] field, data in self?.apply(field, data, save: true) }
@@ -95,17 +96,17 @@ final class Stremio {
     // MARK: - State from the page
 
     private func remembered(_ field: String) -> JSON? {
-        cache.string(forKey: "state.\(field)").flatMap { Json.decode($0) as? JSON }
+        Kept.get("state.\(field)").flatMap { Json.decode($0) as? JSON }
     }
 
     private func savedList(_ key: String) -> [JSON]? {
-        cache.string(forKey: key).flatMap { Json.decode($0) as? [Any] }?.compactMap { $0 as? JSON }
+        Kept.get(key).flatMap { Json.decode($0) as? [Any] }?.compactMap { $0 as? JSON }
     }
 
     private func apply(_ field: String, _ data: JSON?, save: Bool = false) {
         guard let data else { return }
         if save, ["ctx", "board", "continue_watching_preview"].contains(field) {
-            cache.set(Json.encode(data), forKey: "state.\(field)")
+            Kept.set(Json.encode(data), "state.\(field)")
         }
         switch field {
         case "ctx":
@@ -175,27 +176,27 @@ final class Stremio {
             if let l = await dx("phone.layout") as? JSON {
                 layout = HomeLayout(l)
                 rows = layout.arrange(allRows)
-                cache.set(Json.encode(l), forKey: "x.layout")
+                Kept.set(Json.encode(l), "x.layout")
             }
             if let list = await dx("phone.myList") as? [Any] {
                 myList = list.compactMap { $0 as? JSON }.map(ListRow.init)
-                cache.set(Json.encode(list), forKey: "x.myList")
+                Kept.set(Json.encode(list), "x.myList")
             }
             if let list = await dx("phone.airing") as? [Any] {
                 airing = list.compactMap { $0 as? JSON }.map(Airing.init)
-                cache.set(Json.encode(list), forKey: "x.airing")
+                Kept.set(Json.encode(list), "x.airing")
             }
             // the billboard and Because you watched fetch from the internet: they can take a few seconds
             if let list = await dx("phone.billboard") as? [Any], !list.isEmpty || billboard.isEmpty {
                 billboard = list.compactMap { $0 as? JSON }.map(Title.init)
-                cache.set(Json.encode(list), forKey: "x.billboard")
+                Kept.set(Json.encode(list), "x.billboard")
             }
             for _ in 0..<10 {
                 if Task.isCancelled { return }
                 if let answer = await dx("phone.forYou") as? JSON {
                     let row = ListRow(answer)
                     forYou = row.items.isEmpty ? nil : row
-                    cache.set(Json.encode([answer]), forKey: "x.forYou")
+                    Kept.set(Json.encode([answer]), "x.forYou")
                     return
                 }
                 try? await Task.sleep(for: .seconds(1.5))
@@ -280,19 +281,32 @@ final class Stremio {
 
     /** A Discover link (a row's See All: #/discover/<addon>/<type>/<catalog>?genre=…) */
     func discover(link: String) {
-        guard let m = link.wholeMatch(of: /#\/discover\/([^\/]+)\/([^\/]+)\/([^\/?]+)(?:\?(.*))?/) else { return }
+        if let request = Self.discoverRequest(link: link) { discover(request: request) }
+    }
+
+    func discover(base: String, type: String, catalog: String, extra: [[String]] = []) {
+        discover(request: Self.discoverRequest(base: base, type: type, catalog: catalog, extra: extra))
+    }
+
+    /** A catalog request, as Stremio's CatalogWithFilters takes it (and gives it back in `discover.request`) */
+    func discover(request: JSON) {
+        Task { await ask("load", ["field": "discover", "model": "CatalogWithFilters", "args": ["request": request]]) }
+    }
+
+    /** The catalog request a Discover link stands for (nil: not a Discover link) */
+    static func discoverRequest(link: String) -> JSON? {
+        guard let m = link.wholeMatch(of: /#\/discover\/([^\/]+)\/([^\/]+)\/([^\/?]+)(?:\?(.*))?/) else { return nil }
         let decode = { (s: Substring) in String(s).removingPercentEncoding ?? String(s) }
         var extra: [[String]] = []
         for pair in (m.output.4 ?? "").split(separator: "&") where pair.contains("=") {
             let kv = pair.split(separator: "=", maxSplits: 1)
             extra.append([decode(kv[0]), decode(kv[1])])
         }
-        discover(base: decode(m.output.1), type: decode(m.output.2), catalog: decode(m.output.3), extra: extra)
+        return discoverRequest(base: decode(m.output.1), type: decode(m.output.2), catalog: decode(m.output.3), extra: extra)
     }
 
-    func discover(base: String, type: String, catalog: String, extra: [[String]] = []) {
-        let request: JSON = ["base": base, "path": ["resource": "catalog", "type": type, "id": catalog, "extra": extra] as JSON]
-        Task { await ask("load", ["field": "discover", "model": "CatalogWithFilters", "args": ["request": request]]) }
+    static func discoverRequest(base: String, type: String, catalog: String, extra: [[String]] = []) -> JSON {
+        ["base": base, "path": ["resource": "catalog", "type": type, "id": catalog, "extra": extra] as JSON]
     }
 
     /** The same catalog with another genre (nil: all) */
@@ -349,6 +363,10 @@ final class Stremio {
 
     func signOut() {
         guest = false
+        #if os(tvOS)
+        // (the Apple TV app's copy of the sign-in goes too, so it can't be put back)
+        page.forgetStorage()
+        #endif
         Task { await ask("signOut") }
     }
 
@@ -544,6 +562,42 @@ final class Stremio {
         ]
         page.js("window.__dxbiIos.active = ''; window.__dxbiIos.pendingClose = \(Json.quote(Json.encode(close))); window.__dxbiTv && window.__dxbiTv.playerClosed && window.__dxbiTv.playerClosed()")
         playback = nil
-        PlayerHost.hide()
+        PlayerHost.hide(next: next)
     }
+}
+
+/**
+ * What the screens showed last, kept between launches so Home opens on it at once. On Apple TV it's in
+ * files in the app's caches: tvOS closes an app whose UserDefaults grow past about a megabyte, and
+ * Home's rows got there (after which the app closed every time it opened, until it was installed
+ * again). On the iPhone, UserDefaults, as before.
+ */
+enum Kept {
+    #if os(tvOS)
+    private static let folder: URL = {
+        let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("kept", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }()
+
+    private static let keys = ["state.ctx", "state.board", "state.continue_watching_preview", "x.layout", "x.myList", "x.airing", "x.billboard", "x.forYou"]
+
+    /** What earlier versions kept in UserDefaults goes (it's what grew too big), before anything is saved */
+    static func moveOut() {
+        let defaults = UserDefaults.standard
+        for key in keys where defaults.object(forKey: key) != nil { defaults.removeObject(forKey: key) }
+    }
+
+    static func get(_ key: String) -> String? {
+        try? String(contentsOf: folder.appendingPathComponent(key + ".json"), encoding: .utf8)
+    }
+
+    static func set(_ value: String, _ key: String) {
+        try? value.write(to: folder.appendingPathComponent(key + ".json"), atomically: true, encoding: .utf8)
+    }
+    #else
+    static func moveOut() {}
+    static func get(_ key: String) -> String? { UserDefaults.standard.string(forKey: key) }
+    static func set(_ value: String, _ key: String) { UserDefaults.standard.set(value, forKey: key) }
+    #endif
 }
