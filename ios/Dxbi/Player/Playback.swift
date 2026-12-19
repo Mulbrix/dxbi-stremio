@@ -120,9 +120,19 @@ final class Playback: Identifiable {
         mpv.onLoaded = { [weak self] in self?.loaded() }
         mpv.onEnd = { [weak self] ended, error in
             guard let self else { return }
+            if ended && self.stoppedEarly { return self.reconnect() }
             if ended { self.finish(ended: true, next: self.nextTitle != nil && self.upNextSeconds > 0) }
             else { self.finish(ended: false, error: error) }
         }
+        #if os(tvOS)
+        // (mpv's warnings, up to a few dozen a video: why a stream stopped, in Profile → Playback Log)
+        var logged = 0
+        mpv.onLog = { line in
+            guard logged < 40 else { return }
+            logged += 1
+            PlaybackLog.add(line)
+        }
+        #endif
         let headers = (payload.object("headers") ?? [:]).compactMapValues { $0 as? String }
         if let size = payload.object("subtitleStyle")?.double("size"), size > 0 { mpv.subtitleScale(size / 100) }
         mpv.gravity(fit.gravity)
@@ -133,6 +143,33 @@ final class Playback: Identifiable {
         remoteCommands()
         nowPlaying()
         loadArtwork()
+    }
+
+    // MARK: - A stream that stops early
+
+    /**
+     * mpv reached "the end" well before the video's end: the stream stopped (its connection dropped),
+     * it didn't finish. Taken as the end, it marked the episode watched and went on to the next one
+     */
+    private var stoppedEarly: Bool {
+        duration > 60 && position < duration - max(30, duration * 0.05)
+    }
+
+    @ObservationIgnored private var reconnects = 0
+
+    /** The same stream again from where it stopped, a few times; then it's a stream that won't play */
+    private func reconnect() {
+        let at = position, length = duration
+        guard reconnects < 3 else {
+            return finish(ended: false, error: "the stream kept stopping (at \(Int(at)) of \(Int(length)) s)")
+        }
+        reconnects += 1
+        #if os(tvOS)
+        PlaybackLog.add("the stream stopped at \(Int(at)) of \(Int(length)) s: opening it again (\(reconnects) of 3)")
+        #endif
+        show("Reconnecting…")
+        let headers = (payload.object("headers") ?? [:]).compactMapValues { $0 as? String }
+        mpv.load(payload.string("url"), start: at, headers: headers, audioLanguage: payload.text("audioLanguage"), subtitleLanguage: payload.text("subtitleLanguage"))
     }
 
     private func loaded() {

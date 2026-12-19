@@ -27,6 +27,8 @@ final class MPV {
     /** The file ended (true) or couldn't play (the reason) */
     var onEnd: ((Bool, String?) -> Void)?
     var onLoaded: (() -> Void)?
+    /** mpv's own warnings and errors (the Apple TV app's Playback Log): why a stream stopped */
+    var onLog: ((String) -> Void)?
 
     private(set) var position: Double = 0
     private(set) var duration: Double = 0
@@ -84,9 +86,16 @@ final class MPV {
         set("demuxer-max-back-bytes", "50MiB")
         #endif
         set("network-timeout", "30")
+        // A connection that drops partway (a debrid server closing it, the Wi-Fi blinking) is opened
+        // again from where it was, not taken as the end of the video
+        set("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5")
         set("user-agent", "Mozilla/5.0 dx.bi")
         set("sub-ass-override", "scale")
+        #if os(tvOS)
+        mpv_request_log_messages(mpv, "warn")
+        #else
         mpv_request_log_messages(mpv, "no")
+        #endif
         mpv_initialize(mpv)
         for (name, format) in [("time-pos", MPV_FORMAT_DOUBLE), ("duration", MPV_FORMAT_DOUBLE), ("pause", MPV_FORMAT_FLAG),
                                ("paused-for-cache", MPV_FORMAT_FLAG), ("speed", MPV_FORMAT_DOUBLE), ("track-list", MPV_FORMAT_NONE),
@@ -265,6 +274,11 @@ final class MPV {
                         if reason == MPV_END_FILE_REASON_EOF { self.onEnd?(true, nil) }
                         else if reason == MPV_END_FILE_REASON_ERROR { self.onEnd?(false, error ?? "it couldn't be opened") }
                     }
+                case MPV_EVENT_LOG_MESSAGE:
+                    guard let message = UnsafePointer<mpv_event_log_message>(OpaquePointer(event.data))?.pointee,
+                          let prefix = message.prefix, let text = message.text else { break }
+                    let line = "mpv \(String(cString: prefix)): \(String(cString: text).trimmingCharacters(in: .whitespacesAndNewlines))"
+                    DispatchQueue.main.async { self.onLog?(line) }
                 case MPV_EVENT_SHUTDOWN:
                     return
                 default:
